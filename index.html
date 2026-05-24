@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Assistive Vest • Live Dashboard</title>
+    
+    <!-- Tailwind CSS (Play CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <!-- Lucide Icons (via CDN) -->
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;family=Space+Grotesk:wght@500;600&amp;display=swap');
+        
+        :root {
+            --primary: #3b82f6;
+        }
+        
+        body {
+            font-family: 'Inter', system_ui, sans-serif;
+        }
+        
+        .font-display {
+            font-family: 'Space Grotesk', 'Inter', sans-serif;
+            font-weight: 600;
+        }
+
+        .dashboard-bg {
+            background: linear-gradient(145deg, #0f172a 0%, #1e1135 100%);
+        }
+
+        .glass {
+            background: rgba(255,255,255, 0.06);
+            backdrop-filter: blur(20px);
+            border: 1px solid rgba(255,255,255, 0.1);
+        }
+
+        .metric-value {
+            font-variant-numeric: tabular-nums;
+        }
+
+        .section-header {
+            font-size: 0.75rem;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            font-weight: 600;
+            color: #64748b;
+        }
+
+        .status-dot {
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+
+        .map-container {
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1);
+        }
+
+        .leaflet-popup-content-wrapper {
+            background: #1e2937;
+            color: #e2e8f0;
+            border-radius: 12px;
+            border: 1px solid #334155;
+        }
+
+        .emergency-toast {
+            animation: slideInRight 0.3s ease forwards, fadeOut 0.3s ease 4.7s forwards;
+        }
+
+        @keyframes slideInRight {
+            from { transform: translateX(120%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+
+        .vest-marker {
+            background: #ef4444;
+            border: 3px solid white;
+            box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.3);
+            border-radius: 9999px;
+        }
+
+        .live-dot {
+            animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
+        }
+
+        .data-row {
+            transition: all 0.2s ease;
+        }
+
+        .metric-card {
+            transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .metric-card:hover {
+            transform: translateY(-2px);
+        }
+
+        .nav-active {
+            background: rgba(59, 130, 246, 0.15);
+            color: #60a5fa;
+            border-radius: 8px;
+        }
+
+        .temp-normal { color: #22c55e; }
+        .temp-warning { color: #eab308; }
+        .temp-danger { color: #ef4444; }
+
+        .history-item {
+            transition: background-color 0.2s ease;
+        }
+        
+        .history-item:hover {
+            background-color: rgba(255,255,255, 0.03);
+        }
+
+        .leaflet-tile {
+            filter: brightness(0.85) contrast(1.1);
+        }
+    </style>
+</head>
+<body class="dashboard-bg text-slate-200 min-h-screen">
+    <!-- Top Navigation -->
+    <nav class="border-b border-white/10 bg-slate-950/80 backdrop-blur-xl sticky top-0 z-50">
+        <div class="max-w-screen-2xl mx-auto">
+            <div class="px-8 py-4 flex items-center justify-between">
+                <div class="flex items-center gap-x-4">
+                    <!-- Logo -->
+                    <div class="flex items-center gap-x-3">
+                        <div class="w-10 h-10 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-600/30">
+                            <i data-lucide="shield" class="w-5 h-5 text-white"></i>
+                        </div>
+                        <div>
+                            <span class="font-display text-2xl font-semibold tracking-tighter">Assistive Vest</span>
+                            <span class="text-xs text-slate-500 block -mt-1">Blind Assistant v1.0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-x-4">
+                    <!-- Connection Status -->
+                    <div class="flex items-center gap-x-2 px-4 py-1.5 rounded-2xl glass text-sm">
+                        <div id="connection-status" 
+                             class="flex items-center gap-x-2">
+                            <div class="w-2.5 h-2.5 bg-emerald-400 rounded-full status-dot"></div>
+                            <span id="connection-text" class="font-medium text-emerald-400">Connected</span>
+                        </div>
+                    </div>
+
+                    <div class="text-xs text-slate-500 px-3 py-1 bg-white/5 rounded-xl font-mono">
+                        <span id="last-seen">Last update: --</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <div class="max-w-screen-2xl mx-auto px-8 py-8">
+        
+        <!-- Header -->
+        <div class="flex items-end justify-between mb-8">
+            <div>
+                <h1 class="font-display text-5xl font-semibold tracking-tighter">Live Dashboard</h1>
+                <p class="text-slate-400 mt-1 text-lg">Real-time monitoring for wearable blind assistant vest</p>
+            </div>
+            
+            <div class="flex items-center gap-x-3">
+                <button onclick="sendTestEmergency()"
+                        class="flex items-center gap-x-2 px-5 py-2.5 text-sm font-semibold rounded-2xl border border-red-500/30 hover:bg-red-500/10 transition-colors text-red-400">
+                    <i data-lucide="alert-triangle" class="w-4 h-4"></i>
+                    <span>Send Test Alert</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Main Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- TEMPERATURE CARD -->
+            <div class="lg:col-span-4 metric-card glass rounded-3xl p-7 border border-white/10">
+                <div class="flex items-center justify-between mb-6">
+                    <div>
+                        <div class="section-header mb-1">Body Temperature</div>
+                        <div class="text-5xl font-semibold tracking-tighter metric-value" id="temp-value">--.-</div>
+                        <div class="text-sm text-slate-400">°C</div>
+                    </div>
+                    
+                    <div class="w-16 h-16 rounded-2xl bg-white/5 flex items-center justify-center" id="temp-icon-bg">
+                        <i data-lucide="thermometer" class="w-9 h-9 text-slate-300" id="temp-icon"></i>
+                    </div>
+                </div>
+                
+                <div class="flex items-center justify-between">
+                    <div>
+                        <div id="temp-status" 
+                             class="inline-flex items-center px-4 py-1 rounded-2xl text-sm font-semibold">
+                            <!-- JS will fill -->
+                        </div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-xs text-slate-500">Last reading</div>
+                        <div id="temp-time" class="font-mono text-xs text-slate-400">--:--:--</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- GPS STATUS CARD -->
+            <div class="lg:col-span-4 metric-card glass rounded-3xl p-7 border border-white/10">
+                <div class="flex items-center justify-between mb-5">
+                    <div>
+                        <div class="section-header mb-1">GPS Location</div>
+                        <div class="font-mono text-3xl font-semibold tracking-tighter" id="gps-coords">— . —</div>
+                    </div>
+                    <div class="w-12 h-12 rounded-2xl bg-emerald-500/10 flex items-center justify-center">
+                        <i data-lucide="map-pin" class="w-6 h-6 text-emerald-400"></i>
+                    </div>
+                </div>
+                
+                <div class="space-y-3">
+                    <div class="flex justify-between text-sm">
+                        <span class="text-slate-400">Last update</span>
+                        <span id="gps-time" class="font-mono text-slate-300">--:--:--</span>
+                    </div>
+                    
+                    <div class="flex gap-2">
+                        <button onclick="centerMapOnLocation()"
+                                class="flex-1 flex items-center justify-center gap-x-2 px-4 py-2 text-sm font-medium rounded-2xl bg-white/5 hover:bg-white/10 transition-colors">
+                            <i data-lucide="crosshair" class="w-4 h-4"></i>
+                            <span>Center Map</span>
+                        </button>
+                        
+                        <button onclick="openInGoogleMaps()"
+                                class="flex-1 flex items-center justify-center gap-x-2 px-4 py-2 text-sm font-medium rounded-2xl border border-white/20 hover:bg-white/5 transition-colors">
+                            <i data-lucide="external-link" class="w-4 h-4"></i>
+                            <span>Google Maps</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SYSTEM STATUS -->
+            <div class="lg:col-span-4 metric-card glass rounded-3xl p-7 border border-white/10 flex flex-col">
+                <div class="section-header mb-4">System Status</div>
+                
+                <div class="flex-1 space-y-4">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-x-3">
+                            <i data-lucide="cpu" class="w-4 h-4 text-slate-400"></i>
+                            <span class="text-sm">Raspberry Pi 4</span>
+                        </div>
+                        <div class="px-3 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/20 text-emerald-400">ONLINE</div>
+                    </div>
+                    
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-x-3">
+                            <i data-lucide="camera" class="w-4 h-4 text-slate-400"></i>
+                            <span class="text-sm">YOLO Detection</span>
+                        </div>
+                        <div class="px-3 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/20 text-emerald-400">ACTIVE</div>
+                    </div>
+                    
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-x-3">
+                            <i data-lucide="mic" class="w-4 h-4 text-slate-400"></i>
+                            <span class="text-sm">Voice Feedback</span>
+                        </div>
+                        <div class="px-3 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/20 text-emerald-400">READY</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- MAP -->
+            <div class="lg:col-span-8 metric-card glass rounded-3xl p-2 border border-white/10 overflow-hidden">
+                <div class="px-6 pt-5 pb-3 flex items-center justify-between">
+                    <div>
+                        <div class="section-header">Live Location Map</div>
+                        <div class="text-xs text-slate-500 mt-0.5">Real-time GPS tracking</div>
+                    </div>
+                    <div id="map-status" 
+                         class="px-4 py-1 text-xs font-semibold rounded-2xl bg-white/5 flex items-center gap-x-2">
+                        <div class="w-2 h-2 bg-emerald-400 rounded-full live-dot"></div>
+                        <span>LIVE</span>
+                    </div>
+                </div>
+                
+                <div id="map" class="map-container w-full h-[420px] rounded-2xl z-10"></div>
+            </div>
+
+            <!-- EMERGENCY PANEL -->
+            <div class="lg:col-span-4 metric-card glass rounded-3xl p-7 border border-white/10 flex flex-col">
+                <div class="flex items-center justify-between mb-5">
+                    <div>
+                        <div class="section-header text-red-400">Emergency Alerts</div>
+                        <div class="text-3xl font-semibold tracking-tight mt-1" id="emergency-count">0</div>
+                    </div>
+                    <div class="w-12 h-12 rounded-2xl bg-red-500/10 flex items-center justify-center">
+                        <i data-lucide="alert-octagon" class="w-6 h-6 text-red-400"></i>
+                    </div>
+                </div>
+
+                <div class="flex-1">
+                    <div id="last-emergency" class="mb-4 p-4 rounded-2xl bg-red-950/30 border border-red-900/50 text-sm hidden">
+                        <div class="flex items-center gap-x-2 text-red-400 font-semibold mb-1">
+                            <i data-lucide="alert-triangle" class="w-4 h-4"></i>
+                            <span>Last Emergency</span>
+                        </div>
+                        <div id="last-emergency-text" class="text-red-300 text-sm leading-tight"></div>
+                        <div id="last-emergency-time" class="text-[10px] text-red-400/70 mt-1 font-mono"></div>
+                    </div>
+
+                    <div class="text-xs text-slate-400 mb-2 px-1">Recent History</div>
+                    <div id="emergency-history" class="space-y-1 text-sm max-h-[210px] overflow-auto pr-1 custom-scroll">
+                        <!-- Populated by JS -->
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- YOLO DETECTIONS FEED -->
+        <div class="mt-6 metric-card glass rounded-3xl p-7 border border-white/10">
+            <div class="flex items-center justify-between mb-5">
+                <div class="flex items-center gap-x-3">
+                    <div>
+                        <div class="section-header">Live Object Detection (YOLO)</div>
+                        <div class="text-sm text-slate-400">Real-time from Raspberry Pi camera</div>
+                    </div>
+                </div>
+                <div class="px-4 py-1 text-xs font-semibold rounded-2xl bg-white/5 flex items-center gap-x-2">
+                    <div class="w-2 h-2 bg-violet-400 rounded-full live-dot"></div>
+                    <span class="text-violet-300">ACTIVE</span>
+                </div>
+            </div>
+
+            <div id="yolo-detections" 
+                 class="flex gap-3 overflow-x-auto pb-3 snap-x snap-mandatory custom-scroll">
+                <!-- Populated dynamically by JavaScript -->
+                <div class="text-sm text-slate-500 px-4 py-8">Waiting for first detections from the vest...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="fixed top-6 right-6 z-[9999] space-y-3 w-80"></div>
+
+    <script>
+        // Tailwind script
+        function initializeTailwind() {
+            document.documentElement.style.setProperty('--accent', '#3b82f6');
+            
+            tailwind.config = {
+                theme: {
+                    extend: {
+                        fontFamily: {
+                            'display': ['Space Grotesk', 'Inter', 'system-ui', 'sans-serif']
+                        }
+                    }
+                }
+            };
+        }
+
+        // Global variables
+        let map;
+        let marker;
+        let ws;
+        let reconnectInterval;
+        let currentLat = null;
+        let currentLon = null;
+
+        // Initialize Lucide icons
+        function initIcons() {
+            if (window.lucide) {
+                lucide.createIcons();
+            }
+        }
+
+        // Format time
+        function formatTime(isoString) {
+            if (!isoString) return '--:--:--';
+            const date = new Date(isoString);
+            return date.toLocaleTimeString('en-US', { 
+                hour12: false, 
+                hour: '2-digit', 
+                minute: '2-digit', 
+                second: '2-digit' 
+            });
+        }
+
+        function timeAgo(isoString) {
+            if (!isoString) return 'never';
+            const seconds = Math.floor((new Date() - new Date(isoString)) / 1000);
+            
+            if (seconds < 60) return `${seconds}s ago`;
+            if (seconds < 3600) return `${Math.floor(seconds/60)}m ago`;
+            return `${Math.floor(seconds/3600)}h ago`;
+        }
+
+        // Update connection status UI
+        function updateConnectionStatus(connected) {
+            const statusEl = document.getElementById('connection-status');
+            const textEl = document.getElementById('connection-text');
+            
+            if (connected) {
+                statusEl.innerHTML = `
+                    <div class="w-2.5 h-2.5 bg-emerald-400 rounded-full status-dot"></div>
+                    <span class="font-medium text-emerald-400">Connected</span>
+                `;
+            } else {
+                statusEl.innerHTML = `
+                    <div class="w-2.5 h-2.5 bg-red-400 rounded-full"></div>
+                    <span class="font-medium text-red-400">Disconnected</span>
+                `;
+            }
+        }
+
+        // Show toast notification
+        function showToast(title, message, type = 'emergency') {
+            const container = document.getElementById('toast-container');
+            
+            const toast = document.createElement('div');
+            toast.className = `emergency-toast w-full max-w-sm glass border border-red-500/30 rounded-2xl shadow-2xl overflow-hidden`;
+            
+            const iconColor = type === 'emergency' ? 'text-red-400' : 'text-amber-400';
+            const bgAccent = type === 'emergency' ? 'bg-red-500/10' : 'bg-amber-500/10';
+            
+            toast.innerHTML = `
+                <div class="flex items-start gap-4 p-5">
+                    <div class="flex-shrink-0 w-10 h-10 ${bgAccent} rounded-2xl flex items-center justify-center">
+                        <i data-lucide="${type === 'emergency' ? 'alert-octagon' : 'info'}" 
+                           class="w-5 h-5 ${iconColor}"></i>
+                    </div>
+                    <div class="flex-1 pt-0.5">
+                        <div class="font-semibold text-lg tracking-tight">${title}</div>
+                        <div class="text-sm text-slate-300 mt-0.5 leading-snug">${message}</div>
+                        
+                        <div class="flex items-center gap-x-4 mt-4">
+                            <button onclick="this.closest('.emergency-toast').remove()" 
+                                    class="text-xs px-4 py-1.5 rounded-xl font-medium bg-white/10 hover:bg-white/20 transition-colors">
+                                Dismiss
+                            </button>
+                            <button onclick="centerMapOnLocation(); this.closest('.emergency-toast').remove()" 
+                                    class="text-xs px-4 py-1.5 rounded-xl font-medium text-red-400 hover:bg-red-500/10 transition-colors">
+                                View on Map
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            container.appendChild(toast);
+            initIcons();
+            
+            // Auto remove after 6 seconds
+            setTimeout(() => {
+                if (toast && toast.parentNode) {
+                    toast.parentNode.removeChild(toast);
+                }
+            }, 6500);
+        }
+
+        // Initialize Leaflet Map
+        function initMap() {
+            map = L.map('map', {
+                zoomControl: true,
+                attributionControl: false
+            }).setView([31.95, 35.2], 8); // Default view over Palestine area
+
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                className: 'map-tiles'
+            }).addTo(map);
+
+            // Custom marker icon
+            const vestIcon = L.divIcon({
+                className: 'vest-marker',
+                html: `<div style="width:18px;height:18px;background:#ef4444;border:3px solid white;border-radius:9999px;box-shadow:0 0 0 6px rgba(239,68,68,0.25);"></div>`,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12],
+                popupAnchor: [0, -10]
+            });
+
+            marker = L.marker([31.95, 35.2], { icon: vestIcon }).addTo(map);
+            marker.bindPopup(`
+                <div style="min-width:180px">
+                    <div style="font-weight:600;color:#f1e7ff">Current Location</div>
+                    <div id="popup-coords" style="font-family:monospace;font-size:13px;margin-top:4px;color:#94a3b8"></div>
+                </div>
+            `);
+
+            // Update popup content when marker moves
+            marker.on('move', function(e) {
+                const popup = marker.getPopup();
+                if (popup && popup.isOpen()) {
+                    const el = document.getElementById('popup-coords');
+                    if (el) el.innerHTML = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+                }
+            });
+        }
+
+        function updateMapLocation(lat, lon, fly = true) {
+            if (!map || !marker) return;
+
+            currentLat = lat;
+            currentLon = lon;
+
+            const newLatLng = [lat, lon];
+            marker.setLatLng(newLatLng);
+
+            if (fly) {
+                map.flyTo(newLatLng, 16, {
+                    duration: 1.2,
+                    easeLinearity: 0.25
+                });
+            } else {
+                map.setView(newLatLng, map.getZoom());
+            }
+
+            // Update popup if open
+            const popup = marker.getPopup();
+            if (popup && popup.isOpen()) {
+                popup.setContent(`
+                    <div style="min-width:180px">
+                        <div style="font-weight:600;color:#f1e7ff">Current Location</div>
+                        <div style="font-family:monospace;font-size:13px;margin-top:4px;color:#94a3b8">
+                            ${lat.toFixed(5)}, ${lon.toFixed(5)}
+                        </div>
+                    </div>
+                `);
+            }
+        }
+
+        function centerMapOnLocation() {
+            if (currentLat && currentLon && map) {
+                map.flyTo([currentLat, currentLon], 17, { duration: 0.8 });
+            } else {
+                showToast("No GPS Signal", "Waiting for location data from the vest...", "info");
+            }
+        }
+
+        function openInGoogleMaps() {
+            if (currentLat && currentLon) {
+                const url = `https://www.google.com/maps?q=${currentLat},${currentLon}`;
+                window.open(url, '_blank');
+            } else {
+                showToast("Location Unavailable", "No GPS coordinates available yet.", "info");
+            }
+        }
+
+        // Update temperature UI
+        function updateTemperature(value, timestamp) {
+            const valueEl = document.getElementById('temp-value');
+            const statusEl = document.getElementById('temp-status');
+            const timeEl = document.getElementById('temp-time');
+            const iconBg = document.getElementById('temp-icon-bg');
+            const icon = document.getElementById('temp-icon');
+
+            valueEl.textContent = value.toFixed(1);
+            timeEl.textContent = formatTime(timestamp);
+
+            let statusHTML = '';
+            let iconName = 'thermometer';
+            let colorClass = '';
+
+            if (value > 40) {
+                statusHTML = `<span class="px-4 py-1 rounded-2xl bg-red-500/20 text-red-400 font-semibold">HIGH • FEVER</span>`;
+                iconName = 'thermometer-sun';
+                colorClass = 'text-red-400';
+                iconBg.style.background = 'rgba(239, 68, 68, 0.15)';
+            } else if (value < 15) {
+                statusHTML = `<span class="px-4 py-1 rounded-2xl bg-blue-500/20 text-blue-400 font-semibold">LOW • HYPOTHERMIA</span>`;
+                iconName = 'thermometer-snowflake';
+                colorClass = 'text-blue-400';
+                iconBg.style.background = 'rgba(59, 130, 246, 0.15)';
+            } else {
+                statusHTML = `<span class="px-4 py-1 rounded-2xl bg-emerald-500/20 text-emerald-400 font-semibold">NORMAL</span>`;
+                iconName = 'thermometer';
+                colorClass = 'text-emerald-400';
+                iconBg.style.background = 'rgba(16, 185, 129, 0.1)';
+            }
+
+            statusEl.innerHTML = statusHTML;
+            icon.setAttribute('data-lucide', iconName);
+            icon.className = `w-9 h-9 ${colorClass}`;
+            
+            initIcons();
+        }
+
+        // Update GPS info card
+        function updateGPSInfo(lat, lon, timestamp) {
+            document.getElementById('gps-coords').innerHTML = 
+                `${lat.toFixed(5)}<span class="text-slate-400">,</span> ${lon.toFixed(5)}`;
+            document.getElementById('gps-time').textContent = formatTime(timestamp);
+        }
+
+        // Add emergency to history list
+        function addEmergencyToHistory(emergency) {
+            const container = document.getElementById('emergency-history');
+            
+            const item = document.createElement('div');
+            item.className = `history-item px-4 py-3 rounded-2xl flex items-start gap-3 border border-white/5 bg-white/5`;
+            
+            const time = new Date(emergency.timestamp);
+            const timeStr = time.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+            
+            let locationHTML = '';
+            if (emergency.lat && emergency.lon) {
+                locationHTML = `
+                    <div class="text-[10px] text-red-400/70 font-mono mt-1">
+                        ${emergency.lat.toFixed(4)}, ${emergency.lon.toFixed(4)}
+                    </div>
+                `;
+            }
+            
+            item.innerHTML = `
+                <div class="flex-shrink-0 mt-0.5">
+                    <div class="w-8 h-8 rounded-xl bg-red-500/10 flex items-center justify-center">
+                        <i data-lucide="alert-triangle" class="w-4 h-4 text-red-400"></i>
+                    </div>
+                </div>
+                <div class="flex-1 min-w-0">
+                    <div class="font-medium text-sm leading-tight">${emergency.message}</div>
+                    ${locationHTML}
+                    <div class="text-[10px] text-slate-500 mt-1 font-mono">${timeStr}</div>
+                </div>
+            `;
+            
+            // Add to top
+            if (container.firstChild) {
+                container.insertBefore(item, container.firstChild);
+            } else {
+                container.appendChild(item);
+            }
+            
+            // Limit to 6 visible items
+            while (container.children.length > 6) {
+                container.removeChild(container.lastChild);
+            }
+            
+            initIcons();
+        }
+
+        // Update last emergency banner
+        function updateLastEmergencyBanner(emergency) {
+            const banner = document.getElementById('last-emergency');
+            const textEl = document.getElementById('last-emergency-text');
+            const timeEl = document.getElementById('last-emergency-time');
+            
+            if (!emergency) {
+                banner.classList.add('hidden');
+                return;
+            }
+            
+            banner.classList.remove('hidden');
+            textEl.textContent = emergency.message || 'Emergency alert triggered';
+            timeEl.textContent = new Date(emergency.timestamp).toLocaleString();
+        }
+
+        // Update emergency count
+        function updateEmergencyCount(count) {
+            document.getElementById('emergency-count').textContent = count;
+        }
+
+        // Get nice icon + color for detection label
+        function getDetectionMeta(label) {
+            const lower = label.toLowerCase();
+            
+            if (lower.includes('traffic light')) {
+                if (lower.includes('red')) return { icon: 'traffic-cone', color: 'text-red-400', bg: 'bg-red-500/10' };
+                if (lower.includes('green')) return { icon: 'traffic-cone', color: 'text-emerald-400', bg: 'bg-emerald-500/10' };
+                if (lower.includes('yellow')) return { icon: 'traffic-cone', color: 'text-yellow-400', bg: 'bg-yellow-500/10' };
+                return { icon: 'traffic-cone', color: 'text-amber-400', bg: 'bg-amber-500/10' };
+            }
+            if (lower.includes('person')) return { icon: 'user', color: 'text-blue-400', bg: 'bg-blue-500/10' };
+            if (lower.includes('car')) return { icon: 'car', color: 'text-slate-300', bg: 'bg-slate-500/10' };
+            if (lower.includes('bus')) return { icon: 'bus', color: 'text-orange-400', bg: 'bg-orange-500/10' };
+            if (lower.includes('truck')) return { icon: 'truck', color: 'text-slate-300', bg: 'bg-slate-500/10' };
+            if (lower.includes('motorcycle')) return { icon: 'bike', color: 'text-purple-400', bg: 'bg-purple-500/10' };
+            if (lower.includes('bicycle')) return { icon: 'bike', color: 'text-cyan-400', bg: 'bg-cyan-500/10' };
+            if (lower.includes('stop sign')) return { icon: 'octagon-alert', color: 'text-red-400', bg: 'bg-red-500/10' };
+            
+            return { icon: 'eye', color: 'text-violet-400', bg: 'bg-violet-500/10' };
+        }
+
+        // Add a YOLO detection to the feed
+        function addYoloDetection(detection) {
+            const container = document.getElementById('yolo-detections');
+            
+            // Remove placeholder if exists
+            const placeholder = container.querySelector('.text-slate-500');
+            if (placeholder) placeholder.remove();
+
+            const meta = getDetectionMeta(detection.label);
+            
+            const item = document.createElement('div');
+            item.className = `snap-start flex-shrink-0 w-44 glass border border-white/10 rounded-2xl p-4 flex flex-col`;
+            
+            const time = new Date(detection.timestamp);
+            const timeStr = time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            
+            item.innerHTML = `
+                <div class="flex items-start justify-between">
+                    <div class="w-9 h-9 rounded-xl ${meta.bg} flex items-center justify-center flex-shrink-0">
+                        <i data-lucide="${meta.icon}" class="w-4.5 h-4.5 ${meta.color}"></i>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-[10px] text-slate-500 font-mono">${timeStr}</div>
+                        <div class="text-[10px] text-violet-400 font-medium">${(detection.confidence * 100).toFixed(0)}%</div>
+                    </div>
+                </div>
+                
+                <div class="mt-auto pt-3">
+                    <div class="font-semibold text-sm leading-tight">${detection.label}</div>
+                </div>
+            `;
+            
+            // Add to beginning
+            if (container.firstChild) {
+                container.insertBefore(item, container.firstChild);
+            } else {
+                container.appendChild(item);
+            }
+            
+            // Keep only last 8 visible
+            while (container.children.length > 8) {
+                container.removeChild(container.lastChild);
+            }
+            
+            initIcons();
+        }
+
+        // Main function to handle incoming WebSocket messages
+        function handleWebSocketMessage(msg) {
+            const { type, data } = msg;
+
+            if (type === 'initial_state') {
+                // Load everything on first connect
+                if (data.gps && data.gps.lat) {
+                    updateGPSInfo(data.gps.lat, data.gps.lon, data.gps.timestamp);
+                    updateMapLocation(data.gps.lat, data.gps.lon, false);
+                }
+                
+                if (data.temperature && data.temperature.value) {
+                    updateTemperature(data.temperature.value, data.temperature.timestamp);
+                }
+                
+                if (data.last_emergency) {
+                    updateLastEmergencyBanner(data.last_emergency);
+                }
+                
+                if (data.emergencies && data.emergencies.length > 0) {
+                    const container = document.getElementById('emergency-history');
+                    container.innerHTML = '';
+                    data.emergencies.forEach(em => addEmergencyToHistory(em));
+                    updateEmergencyCount(data.emergencies.length);
+                }
+                
+                if (data.detections && data.detections.length > 0) {
+                    const container = document.getElementById('yolo-detections');
+                    container.innerHTML = ''; // clear placeholder
+                    // Show in reverse order (oldest first in the array from backend, but we want newest on left)
+                    [...data.detections].reverse().forEach(det => addYoloDetection(det));
+                }
+                
+                document.getElementById('last-seen').textContent = `Last update: ${timeAgo(new Date().toISOString())}`;
+            }
+            
+            else if (type === 'gps_update') {
+                updateGPSInfo(data.lat, data.lon, data.timestamp);
+                updateMapLocation(data.lat, data.lon, true);
+                document.getElementById('last-seen').textContent = `Last update: just now`;
+            }
+            
+            else if (type === 'temp_update') {
+                updateTemperature(data.value, data.timestamp);
+                document.getElementById('last-seen').textContent = `Last update: just now`;
+            }
+            
+            else if (type === 'emergency') {
+                // New emergency alert
+                showToast(
+                    data.type === 'button' ? '🚨 EMERGENCY BUTTON PRESSED' : '🚨 EMERGENCY ALERT',
+                    data.message || 'Emergency triggered from vest',
+                    'emergency'
+                );
+                
+                addEmergencyToHistory(data);
+                updateLastEmergencyBanner(data);
+                
+                // Update count
+                const currentCount = parseInt(document.getElementById('emergency-count').textContent) || 0;
+                updateEmergencyCount(currentCount + 1);
+                
+                // If emergency has location, show on map
+                if (data.lat && data.lon) {
+                    updateMapLocation(data.lat, data.lon, true);
+                    updateGPSInfo(data.lat, data.lon, data.timestamp);
+                }
+                
+                document.getElementById('last-seen').textContent = `Last update: just now`;
+            }
+            
+            else if (type === 'yolo_detection') {
+                addYoloDetection(data);
+            }
+        }
+
+        // Connect to WebSocket
+        function connectWebSocket() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//${window.location.host}/ws`;
+            
+            ws = new WebSocket(wsUrl);
+            
+            ws.onopen = () => {
+                console.log('%c[WS] Connected to backend', 'color:#22c55e');
+                updateConnectionStatus(true);
+                clearInterval(reconnectInterval);
+            };
+            
+            ws.onmessage = (event) => {
+                try {
+                    const msg = JSON.parse(event.data);
+                    handleWebSocketMessage(msg);
+                } catch (e) {
+                    console.error('Failed to parse WS message', e);
+                }
+            };
+            
+            ws.onclose = () => {
+                console.log('%c[WS] Disconnected', 'color:#ef4444');
+                updateConnectionStatus(false);
+                
+                // Auto-reconnect
+                reconnectInterval = setTimeout(() => {
+                    console.log('%c[WS] Attempting reconnect...', 'color:#eab308');
+                    connectWebSocket();
+                }, 3000);
+            };
+            
+            ws.onerror = (err) => {
+                console.error('[WS] Error:', err);
+            };
+        }
+
+        // Fetch initial state via REST (fallback)
+        async function fetchInitialState() {
+            try {
+                const res = await fetch('/api/state');
+                const data = await res.json();
+                
+                if (data.gps && data.gps.lat) {
+                    updateGPSInfo(data.gps.lat, data.gps.lon, data.gps.timestamp);
+                    updateMapLocation(data.gps.lat, data.gps.lon, false);
+                }
+                
+                if (data.temperature && data.temperature.value != null) {
+                    updateTemperature(data.temperature.value, data.temperature.timestamp);
+                }
+                
+                if (data.last_emergency) {
+                    updateLastEmergencyBanner(data.last_emergency);
+                }
+                
+                if (data.emergencies && data.emergencies.length) {
+                    const container = document.getElementById('emergency-history');
+                    container.innerHTML = '';
+                    data.emergencies.forEach(em => addEmergencyToHistory(em));
+                    updateEmergencyCount(data.emergencies.length);
+                }
+            } catch (e) {
+                console.warn('Could not fetch initial state', e);
+            }
+        }
+
+        // Test emergency button (calls backend)
+        async function sendTestEmergency() {
+            try {
+                const res = await fetch('/api/test-emergency', { method: 'POST' });
+                const data = await res.json();
+                console.log('Test emergency triggered:', data);
+            } catch (e) {
+                showToast("Test Failed", "Could not reach backend", "info");
+            }
+        }
+
+        // Keyboard shortcuts
+        function setupKeyboardShortcuts() {
+            document.addEventListener('keydown', (e) => {
+                if (e.key.toLowerCase() === '?' && document.activeElement.tagName === 'BODY') {
+                    e.preventDefault();
+                    centerMapOnLocation();
+                }
+                
+                if (e.key.toLowerCase() === 't' && e.metaKey) {
+                    e.preventDefault();
+                    sendTestEmergency();
+                }
+            });
+            
+            // Show hint
+            setTimeout(() => {
+                const hint = document.createElement('div');
+                hint.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);font-size:10px;opacity:0.3';
+                hint.innerHTML = `Press <span class="font-mono bg-white/10 px-1.5 rounded">?</span> to center map • <span class="font-mono bg-white/10 px-1.5 rounded">⌘T</span> test alert`;
+                document.body.appendChild(hint);
+                
+                setTimeout(() => hint.remove(), 6500);
+            }, 12000);
+        }
+
+        // Main initialization
+        async function initializeDashboard() {
+            initializeTailwind();
+            initIcons();
+            initMap();
+            
+            // Load initial data
+            await fetchInitialState();
+            
+            // Connect to live updates
+            connectWebSocket();
+            
+            // Keyboard shortcuts
+            setupKeyboardShortcuts();
+            
+            // Update "last seen" periodically
+            setInterval(() => {
+                const lastSeenEl = document.getElementById('last-seen');
+                if (lastSeenEl && lastSeenEl.textContent.includes('ago')) {
+                    // This is a simple way; in production you'd store the actual timestamp
+                }
+            }, 30000);
+            
+            // Welcome message in console
+            console.log('%c[Dashboard] Blind Assistant Vest Dashboard initialized', 'color:#64748b');
+        }
+
+        // Boot the app
+        window.onload = initializeDashboard;
+        
+        // Expose some functions for debugging
+        window.vestDashboard = {
+            centerMap: centerMapOnLocation,
+            testEmergency: sendTestEmergency,
+            reconnect: () => { if (ws) ws.close(); }
+        };
+    </script>
+</body>
+</html>
